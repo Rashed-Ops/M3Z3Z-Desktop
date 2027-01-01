@@ -8,6 +8,9 @@ const QUEST_HOME_URL = 'https://canary.discord.com/quest-home';
 const CACHE_PATH = path.join(__dirname, 'ar-cache.json');
 let arabicLocaleEnabled = true;
 let spooferProcess = null;
+let updateCheckInterval = null;
+let updateDownloadedReady = false;
+let mainWindowRef = null;
 
 function loadCache() {
   try {
@@ -219,7 +222,7 @@ function buildArabicPatchScript(enabled) {
           while ((node = walker.nextNode()) && count < 1500) {
             count++;
             const parentEl = node.parentElement;
-            if (!parentEl || parentEl.id === 'm3z3z-ar-toast' || parentEl.id === 'm3z3z-void-btn' || parentEl.closest?.('#m3z3z-spoofer-modal')) continue;
+            if (!parentEl || parentEl.id === 'm3z3z-ar-toast' || parentEl.id === 'm3z3z-void-btn' || parentEl.id === 'm3z3z-update-bar' || parentEl.closest?.('#m3z3z-spoofer-modal') || parentEl.closest?.('#m3z3z-update-bar')) continue;
             const raw = node.nodeValue;
             if (!raw) continue;
             const trimmed = raw.trim();
@@ -426,6 +429,90 @@ async function injectVoidButton(win) {
   `, true).catch(() => {});
 }
 
+async function injectUpdateBar(win, payload) {
+  if (!win || win.isDestroyed()) return;
+  await win.webContents.executeJavaScript(`
+    (() => {
+      if (!document.body) return;
+      const data = ${JSON.stringify(payload)};
+      let bar = document.getElementById('m3z3z-update-bar');
+
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'm3z3z-update-bar';
+        bar.style.cssText = [
+          'position:fixed',
+          'left:16px',
+          'right:16px',
+          'bottom:16px',
+          'z-index:999999',
+          'background:#18191c',
+          'color:#f2f3f5',
+          'border:1px solid #3f4147',
+          'border-radius:12px',
+          'padding:12px 16px',
+          'display:flex',
+          'align-items:center',
+          'justify-content:space-between',
+          'gap:12px',
+          'direction:rtl',
+          'font-family:sans-serif',
+          'box-shadow:0 10px 28px rgba(0,0,0,0.55)'
+        ].join(';');
+
+        bar.innerHTML = \`
+          <div id="m3z3z-update-text" style="font-size:13px;font-weight:600;">هل تود تحديث التطبيق؟</div>
+          <div style="display:flex;gap:8px;flex-shrink:0;">
+            <button id="m3z3z-update-yes" style="padding:7px 14px;border:none;border-radius:8px;background:#23a55a;color:#fff;font-weight:700;cursor:pointer;">نعم</button>
+            <button id="m3z3z-update-no" style="padding:7px 14px;border:none;border-radius:8px;background:#2b2d31;color:#f2f3f5;font-weight:600;cursor:pointer;">ليس الآن</button>
+          </div>
+        \`;
+
+        document.body.appendChild(bar);
+
+        bar.querySelector('#m3z3z-update-no').addEventListener('click', async () => {
+          bar.style.display = 'none';
+          await window.m3z3zBridge?.postponeUpdate?.().catch(() => {});
+        });
+
+        bar.querySelector('#m3z3z-update-yes').addEventListener('click', async () => {
+          const txt = bar.querySelector('#m3z3z-update-text');
+          const yesBtn = bar.querySelector('#m3z3z-update-yes');
+          const noBtn = bar.querySelector('#m3z3z-update-no');
+          yesBtn.disabled = true;
+          noBtn.disabled = true;
+          if (txt) txt.textContent = 'جاري تحميل التحديث...';
+          const res = await window.m3z3zBridge?.acceptUpdate?.().catch(() => ({ ok: false }));
+          if (!res?.ok && txt) {
+            txt.textContent = 'تعذر بدء التحديث: ' + (res?.error || 'خطأ');
+            yesBtn.disabled = false;
+            noBtn.disabled = false;
+          }
+        });
+      }
+
+      const txt = bar.querySelector('#m3z3z-update-text');
+      const yesBtn = bar.querySelector('#m3z3z-update-yes');
+      const noBtn = bar.querySelector('#m3z3z-update-no');
+      bar.style.display = 'flex';
+
+      if (data.state === 'available') {
+        if (txt) txt.textContent = 'هل تود تحديث التطبيق؟ (الإصدار ' + (data.version || '') + ')';
+        yesBtn.disabled = false;
+        noBtn.disabled = false;
+      } else if (data.state === 'progress') {
+        if (txt) txt.textContent = 'جاري تحميل التحديث... ' + Math.round(data.percent || 0) + '%';
+      } else if (data.state === 'downloaded') {
+        if (txt) txt.textContent = 'اكتمل التحميل — جاري إغلاق التطبيق وتثبيت التحديث...';
+      } else if (data.state === 'error') {
+        if (txt) txt.textContent = 'خطأ في التحديث: ' + (data.message || '');
+        yesBtn.disabled = false;
+        noBtn.disabled = false;
+      }
+    })();
+  `, true).catch(() => {});
+}
+
 async function applyArabicStateToWindow(win, enabled) {
   if (!win || win.isDestroyed()) return;
   const currentUrl = win.webContents.getURL();
@@ -545,23 +632,55 @@ ipcMain.handle('stop-spoofer', async (event) => {
   return stopSpooferProcess();
 });
 
-function setupAutoUpdater() {
-  autoUpdater.autoDownload = true;
+ipcMain.handle('accept-update', async () => {
+  if (updateDownloadedReady) {
+    stopSpooferProcess();
+    autoUpdater.quitAndInstall(false, true);
+    return { ok: true, mode: 'install' };
+  }
+  try {
+    await autoUpdater.downloadUpdate();
+    return { ok: true, mode: 'downloading' };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Download failed' };
+  }
+});
 
-  autoUpdater.on('update-downloaded', () => {
-    dialog.showMessageBox({
-      type: 'info',
-      title: 'تحديث جديد متوفر',
-      message: 'تم تنزيل نسخة جديدة من M3Z3Z. هل تريد إعادة التشغيل الآن لتثبيتها؟',
-      buttons: ['إعادة التشغيل الآن', 'لاحقاً']
-    }).then((result) => {
-      if (result.response === 0) {
-        autoUpdater.quitAndInstall();
-      }
-    });
+ipcMain.handle('postpone-update', () => ({ ok: true }));
+
+function setupAutoUpdater(win) {
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+
+  autoUpdater.on('update-available', (info) => {
+    updateDownloadedReady = false;
+    injectUpdateBar(win, { state: 'available', version: info?.version || '' });
   });
 
-  autoUpdater.on('error', () => {});
+  autoUpdater.on('download-progress', (progress) => {
+    injectUpdateBar(win, { state: 'progress', percent: progress?.percent || 0 });
+  });
+
+  autoUpdater.on('update-downloaded', () => {
+    updateDownloadedReady = true;
+    injectUpdateBar(win, { state: 'downloaded' });
+    setTimeout(() => {
+      stopSpooferProcess();
+      autoUpdater.quitAndInstall(false, true);
+    }, 800);
+  });
+
+  autoUpdater.on('error', (err) => {
+    injectUpdateBar(win, { state: 'error', message: err?.message || 'Unknown error' });
+  });
+
+  if (app.isPackaged) {
+    autoUpdater.checkForUpdates().catch(() => {});
+    if (updateCheckInterval) clearInterval(updateCheckInterval);
+    updateCheckInterval = setInterval(() => {
+      autoUpdater.checkForUpdates().catch(() => {});
+    }, 60 * 60 * 1000);
+  }
 }
 
 function createWindow() {
@@ -577,6 +696,7 @@ function createWindow() {
     }
   });
 
+  mainWindowRef = win;
   buildAppMenu(win);
   win.loadURL(QUEST_HOME_URL);
 
@@ -628,17 +748,17 @@ function createWindow() {
       setTimeout(() => applyArabicStateToWindow(win, true).catch(() => {}), 600);
     }
   });
+
+  return win;
 }
 
 app.whenReady().then(() => {
-  createWindow();
-  setupAutoUpdater();
-  if (app.isPackaged) {
-    autoUpdater.checkForUpdatesAndNotify();
-  }
+  const win = createWindow();
+  setupAutoUpdater(win);
 });
 
 app.on('before-quit', () => {
+  if (updateCheckInterval) clearInterval(updateCheckInterval);
   stopSpooferProcess();
 });
 

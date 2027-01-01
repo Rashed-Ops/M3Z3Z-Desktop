@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('m3z3zBridge', {
   startSpoofer: () => ipcRenderer.invoke('start-spoofer'),
   sendSpooferOption: (option) => ipcRenderer.invoke('send-spoofer-option', option),
   stopSpoofer: () => ipcRenderer.invoke('stop-spoofer'),
+  acceptUpdate: () => ipcRenderer.invoke('accept-update'),
+  postponeUpdate: () => ipcRenderer.invoke('postpone-update'),
   setArabicLocale: (enabled) => ipcRenderer.invoke('set-arabic-locale', Boolean(enabled)),
   getArabicLocale: () => ipcRenderer.invoke('get-arabic-locale'),
   reportMissingTexts: (texts) => ipcRenderer.invoke('report-missing-texts', texts)
