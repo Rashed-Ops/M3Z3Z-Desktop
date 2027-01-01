@@ -1,67 +1,31 @@
 {
   "name": "m3z3z-desktop",
-  "productName": "M3Z3Z",
   "version": "1.2.0",
-  "description": "M3Z3Z Desktop App with Arabic UI toggle, Quest helpers, Spoofer menu, and Auto-Update",
-  "author": "Rashed-Ops",
+  "description": "M3Z3Z Desktop with M3Z3Z_badges and Quests integration",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build:win": "electron-builder --win nsis --x64"
+    "dist": "electron-builder --win --x64"
+  },
+  "dependencies": {
+    "electron": "^33.0.0",
+    "electron-updater": "^6.0.0"
+  },
+  "devDependencies": {
+    "electron-builder": "^25.0.0"
   },
   "build": {
     "appId": "com.m3z3z.desktop",
     "productName": "M3Z3Z",
-    "directories": {
-      "output": "dist"
-    },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "Rashed-Ops",
-        "repo": "M3Z3Z-Desktop"
-      }
-    ],
-    "files": [
-      "main.js",
-      "preload.js",
-      "quest-home.js",
-      "quest-code.js",
-      "void-badge.js",
-      "user-agent-override.js",
-      "ar-cache.json",
-      "assets/**/*"
-    ],
     "extraResources": [
       {
-        "from": "assets/spoofer.exe",
-        "to": "spoofer.exe"
+        "from": "assets/M3Z3Z_badges.exe",
+        "to": "assets/M3Z3Z_badges.exe"
       }
     ],
     "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.ico",
-      "artifactName": "${productName}-Setup-${version}.${ext}"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "target": "nsis",
+      "icon": "assets/icon.png"
     }
-  },
-  "devDependencies": {
-    "electron": "^33.0.0",
-    "electron-builder": "^25.1.8"
-  },
-  "dependencies": {
-    "electron-updater": "^6.3.9"
   }
 }

@@ -84,6 +84,12 @@
       const tok = getSavedToken();
       if (!tok || !window.m3z3zBridge?.copyDiscordToken) return { ok: false };
       return window.m3z3zBridge.copyDiscordToken(tok);
+    },
+    runQuests: async () => {
+      if (window.m3z3zBridge?.executeQuestCode) {
+        return window.m3z3zBridge.executeQuestCode();
+      }
+      return { success: false, error: 'QUEST_BRIDGE_UNAVAILABLE' };
     }
   };
 })();

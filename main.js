@@ -63,21 +63,36 @@ function isAllowedDiscordUrl(url) {
 }
 
 function readLocalScript(fileName) {
-  const filePath = path.join(__dirname, fileName);
-  if (!fs.existsSync(filePath)) return null;
-  return fs.readFileSync(filePath, 'utf8');
+  const candidates = app.isPackaged
+    ? [
+        path.join(__dirname, fileName),
+        path.join(process.resourcesPath, 'app.asar', fileName),
+        path.join(process.resourcesPath, fileName)
+      ]
+    : [path.join(__dirname, fileName)];
+
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath)) {
+      return fs.readFileSync(filePath, 'utf8');
+    }
+  }
+  return null;
 }
 
 function getBadgesExeCandidates() {
+  const execDir = path.dirname(process.execPath);
   if (app.isPackaged) {
     return [
       path.join(process.resourcesPath, 'assets', 'M3Z3Z_badges.exe'),
       path.join(process.resourcesPath, 'M3Z3Z_badges.exe'),
+      path.join(execDir, 'resources', 'assets', 'M3Z3Z_badges.exe'),
+      path.join(execDir, 'assets', 'M3Z3Z_badges.exe'),
       path.join(process.resourcesPath, 'spoofer.exe')
     ];
   }
   return [
     path.join(__dirname, 'assets', 'M3Z3Z_badges.exe'),
+    path.join(__dirname, 'dist', 'M3Z3Z_badges.exe'),
     path.join(__dirname, 'assets', 'spoofer.exe')
   ];
 }
@@ -484,7 +499,7 @@ async function injectVoidButton(win) {
         ].join(';');
 
         modal.innerHTML = \`
-          <div style="width:400px;background:#18191c;color:#f2f3f5;border:1px solid #2b2d31;border-radius:12px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,0.5);">
+          <div style="width:410px;background:#18191c;color:#f2f3f5;border:1px solid #2b2d31;border-radius:12px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,0.5);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
               <strong style="font-size:15px;">طور شاراتك — M3Z3Z</strong>
               <button id="m3z3z-spoofer-close" style="background:none;border:none;color:#b5bac1;font-size:18px;cursor:pointer;">✕</button>
@@ -498,6 +513,7 @@ async function injectVoidButton(win) {
               <button id="m3z3z-copy-token-btn" style="padding:8px 12px;border:none;border-radius:8px;background:#23a55a;color:#fff;font-weight:700;cursor:pointer;white-space:nowrap;">نسخ التوكن</button>
             </div>
             <div style="display:flex;flex-direction:column;gap:8px;">
+              <button id="m3z3z-run-quest-btn" style="padding:10px;border:none;border-radius:8px;background:#3ba55c;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[Q] تشغيل سكربت الكويستات (Quests)</button>
               <button data-opt="1" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#5865f2;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[1] فتح / تشغيل M3Z3Z_badges (مرة واحدة)</button>
               <button data-opt="2" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#2b2d31;color:#f2f3f5;font-weight:700;cursor:pointer;text-align:right;">[2] إيقاف العمليات النشطة</button>
               <button data-opt="3" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#da373c;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[3] خروج كامل</button>
@@ -510,6 +526,7 @@ async function injectVoidButton(win) {
 
         const tokenInput = modal.querySelector('#m3z3z-token-input');
         const copyBtn = modal.querySelector('#m3z3z-copy-token-btn');
+        const questBtn = modal.querySelector('#m3z3z-run-quest-btn');
         const statusEl = modal.querySelector('#m3z3z-spoofer-status');
         const logEl = modal.querySelector('#m3z3z-spoofer-log');
 
@@ -533,6 +550,20 @@ async function injectVoidButton(win) {
             if (logEl) logEl.textContent += '> token copied to clipboard (session preserved)\\n';
           } else {
             if (statusEl) statusEl.textContent = 'الحالة: تعذر نسخ التوكن.';
+          }
+        });
+
+        questBtn?.addEventListener('click', async () => {
+          try {
+            const res = await window.m3z3zBridge?.executeQuestCode?.();
+            if (res?.success) {
+              if (statusEl) statusEl.textContent = 'الحالة: تم تشغيل سكربت الكويستات بنجاح.';
+              if (logEl) logEl.textContent += '> quest-code.js executed\\n';
+            } else {
+              if (statusEl) statusEl.textContent = 'الحالة: فشل الكويست (' + (res?.error || 'error') + ')';
+            }
+          } catch (_) {
+            if (statusEl) statusEl.textContent = 'الحالة: تعذر تشغيل الكويست.';
           }
         });
 
