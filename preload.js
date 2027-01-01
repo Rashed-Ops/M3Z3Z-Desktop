@@ -5,11 +5,27 @@ contextBridge.exposeInMainWorld('m3z3zBridge', {
   startSpoofer: () => ipcRenderer.invoke('start-spoofer'),
   sendSpooferOption: (option) => ipcRenderer.invoke('send-spoofer-option', option),
   stopSpoofer: () => ipcRenderer.invoke('stop-spoofer'),
+  copyDiscordToken: (token) => ipcRenderer.invoke('copy-discord-token', token),
   acceptUpdate: () => ipcRenderer.invoke('accept-update'),
   postponeUpdate: () => ipcRenderer.invoke('postpone-update'),
   setArabicLocale: (enabled) => ipcRenderer.invoke('set-arabic-locale', Boolean(enabled)),
   getArabicLocale: () => ipcRenderer.invoke('get-arabic-locale'),
-  reportMissingTexts: (texts) => ipcRenderer.invoke('report-missing-texts', texts)
+  reportMissingTexts: (texts) => ipcRenderer.invoke('report-missing-texts', texts),
+  onUpdateAvailable: (cb) => {
+    const listener = (_e, payload) => cb?.(payload);
+    ipcRenderer.on('m3z3z-update-available', listener);
+    return () => ipcRenderer.removeListener('m3z3z-update-available', listener);
+  },
+  onUpdateProgress: (cb) => {
+    const listener = (_e, payload) => cb?.(payload);
+    ipcRenderer.on('m3z3z-update-progress', listener);
+    return () => ipcRenderer.removeListener('m3z3z-update-progress', listener);
+  },
+  onUpdateError: (cb) => {
+    const listener = (_e, payload) => cb?.(payload);
+    ipcRenderer.on('m3z3z-update-error', listener);
+    return () => ipcRenderer.removeListener('m3z3z-update-error', listener);
+  }
 });
 
 window.addEventListener('DOMContentLoaded', () => {
