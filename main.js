@@ -1,11 +1,13 @@
 const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
 const { autoUpdater } = require('electron-updater');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
 const QUEST_HOME_URL = 'https://canary.discord.com/quest-home';
 const CACHE_PATH = path.join(__dirname, 'ar-cache.json');
 let arabicLocaleEnabled = true;
+let spooferProcess = null;
 
 function loadCache() {
   try {
@@ -57,6 +59,77 @@ function readLocalScript(fileName) {
   const filePath = path.join(__dirname, fileName);
   if (!fs.existsSync(filePath)) return null;
   return fs.readFileSync(filePath, 'utf8');
+}
+
+function getSpooferPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'spoofer.exe')
+    : path.join(__dirname, 'assets', 'spoofer.exe');
+}
+
+function sendSpooferLogToWindow(win, type, data) {
+  if (!win || win.isDestroyed()) return;
+  const text = String(data ?? '');
+  win.webContents.executeJavaScript(`
+    (() => {
+      const logEl = document.getElementById('m3z3z-spoofer-log');
+      if (!logEl) return;
+      logEl.textContent += ${JSON.stringify(`[${type}] ${text.trim()}\n`)};
+      logEl.scrollTop = logEl.scrollHeight;
+    })();
+  `, true).catch(() => {});
+}
+
+function startSpooferProcess(win) {
+  if (spooferProcess && !spooferProcess.killed) {
+    return { ok: true, status: 'already-running' };
+  }
+
+  const exePath = getSpooferPath();
+  if (!fs.existsSync(exePath)) {
+    return { ok: false, error: 'spoofer.exe not found' };
+  }
+
+  try {
+    spooferProcess = spawn(exePath, [], {
+      cwd: path.dirname(exePath),
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        PYTHONIOENCODING: 'utf-8',
+        PYTHONUTF8: '1'
+      }
+    });
+
+    spooferProcess.stdout.on('data', (chunk) => sendSpooferLogToWindow(win, 'stdout', chunk));
+    spooferProcess.stderr.on('data', (chunk) => sendSpooferLogToWindow(win, 'stderr', chunk));
+
+    spooferProcess.on('error', (err) => {
+      sendSpooferLogToWindow(win, 'error', err.message);
+      spooferProcess = null;
+    });
+
+    spooferProcess.on('close', (code) => {
+      sendSpooferLogToWindow(win, 'close', `Exited with code ${code ?? 0}`);
+      spooferProcess = null;
+    });
+
+    return { ok: true, status: 'started' };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Failed to start spoofer.exe' };
+  }
+}
+
+function stopSpooferProcess() {
+  if (!spooferProcess) return { ok: true, status: 'already-stopped' };
+  try {
+    if (!spooferProcess.killed) spooferProcess.kill();
+    spooferProcess = null;
+    return { ok: true, status: 'stopped' };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Failed to stop spoofer.exe' };
+  }
 }
 
 async function translateBatchFree(texts) {
@@ -146,7 +219,7 @@ function buildArabicPatchScript(enabled) {
           while ((node = walker.nextNode()) && count < 1500) {
             count++;
             const parentEl = node.parentElement;
-            if (!parentEl || parentEl.id === 'm3z3z-ar-toast' || parentEl.id === 'm3z3z-void-btn') continue;
+            if (!parentEl || parentEl.id === 'm3z3z-ar-toast' || parentEl.id === 'm3z3z-void-btn' || parentEl.closest?.('#m3z3z-spoofer-modal')) continue;
             const raw = node.nodeValue;
             if (!raw) continue;
             const trimmed = raw.trim();
@@ -238,11 +311,73 @@ async function injectVoidButton(win) {
   if (!win || win.isDestroyed()) return;
   await win.webContents.executeJavaScript(`
     (() => {
-      if (!document.body || document.getElementById('m3z3z-void-btn')) return;
+      if (!document.body) return;
+
+      if (!document.getElementById('m3z3z-spoofer-modal')) {
+        const modal = document.createElement('div');
+        modal.id = 'm3z3z-spoofer-modal';
+        modal.style.cssText = [
+          'position:fixed',
+          'inset:0',
+          'background:rgba(0,0,0,0.68)',
+          'display:none',
+          'align-items:center',
+          'justify-content:center',
+          'z-index:999999',
+          'direction:rtl',
+          'font-family:sans-serif'
+        ].join(';');
+
+        modal.innerHTML = \`
+          <div style="width:360px;background:#18191c;color:#f2f3f5;border:1px solid #2b2d31;border-radius:12px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,0.5);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <strong style="font-size:15px;">طور شاراتك</strong>
+              <button id="m3z3z-spoofer-close" style="background:none;border:none;color:#b5bac1;font-size:18px;cursor:pointer;">✕</button>
+            </div>
+            <div id="m3z3z-spoofer-status" style="font-size:12px;color:#949ba4;margin-bottom:12px;">الحالة: جاهز</div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <button data-opt="1" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#5865f2;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[1] Launch Games</button>
+              <button data-opt="2" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#2b2d31;color:#f2f3f5;font-weight:700;cursor:pointer;text-align:right;">[2] Terminate Active Games</button>
+              <button data-opt="3" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#da373c;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[3] Exit</button>
+            </div>
+            <pre id="m3z3z-spoofer-log" style="margin-top:12px;background:#111214;color:#dbdee1;padding:10px;border-radius:8px;font-size:11px;max-height:140px;overflow:auto;direction:ltr;text-align:left;white-space:pre-wrap;"></pre>
+          </div>
+        \`;
+
+        document.body.appendChild(modal);
+
+        modal.querySelector('#m3z3z-spoofer-close').addEventListener('click', () => {
+          modal.style.display = 'none';
+        });
+
+        modal.querySelectorAll('.m3z3z-spoofer-opt').forEach((optBtn) => {
+          optBtn.addEventListener('click', async () => {
+            const opt = optBtn.getAttribute('data-opt');
+            const statusEl = modal.querySelector('#m3z3z-spoofer-status');
+            const logEl = modal.querySelector('#m3z3z-spoofer-log');
+            try {
+              const res = await window.m3z3zBridge?.sendSpooferOption?.(opt);
+              if (res?.ok) {
+                statusEl.textContent = 'الحالة: تم إرسال الخيار [' + opt + ']';
+                logEl.textContent += '> sent [' + opt + ']\\n';
+                if (opt === '3') {
+                  setTimeout(() => { modal.style.display = 'none'; }, 350);
+                }
+              } else {
+                statusEl.textContent = 'الحالة: فشل الإرسال (' + (res?.error || 'error') + ')';
+              }
+            } catch (err) {
+              statusEl.textContent = 'الحالة: حدث خطأ';
+            }
+          });
+        });
+      }
+
+      if (document.getElementById('m3z3z-void-btn')) return;
 
       const btn = document.createElement('button');
       btn.id = 'm3z3z-void-btn';
-      btn.textContent = 'الحصول على شارة الفويد الجديدة';
+      btn.textContent = 'طور شاراتك';
       btn.style.cssText = [
         'position:fixed',
         'top:12px',
@@ -259,23 +394,30 @@ async function injectVoidButton(win) {
       ].join(';');
 
       btn.addEventListener('click', async () => {
-        const ok = confirm('تنبيه: إرسال Orbs إلى Void غير قابل للاسترجاع. هل تريد المتابعة؟');
-        if (!ok) return;
+        const modal = document.getElementById('m3z3z-spoofer-modal');
+        const statusEl = modal?.querySelector('#m3z3z-spoofer-status');
+        if (modal) modal.style.display = 'flex';
 
         btn.disabled = true;
         const oldText = btn.textContent;
-        btn.textContent = 'جاري التنفيذ...';
+        btn.textContent = 'جاري التشغيل...';
 
         try {
-          const res = await window.m3z3zBridge?.executeVoidBadge?.();
-          btn.textContent = res?.success ? 'تم الإرسال!' : 'فشل التنفيذ';
+          const res = await window.m3z3zBridge?.startSpoofer?.();
+          if (statusEl) {
+            statusEl.textContent = res?.ok
+              ? 'الحالة: قيد التشغيل (' + (res.status || 'ok') + ')'
+              : 'الحالة: فشل التشغيل (' + (res?.error || 'error') + ')';
+          }
+          btn.textContent = res?.ok ? 'جاهز!' : 'فشل التنفيذ';
         } catch (_) {
+          if (statusEl) statusEl.textContent = 'الحالة: حدث خطأ';
           btn.textContent = 'حدث خطأ';
         } finally {
           setTimeout(() => {
             btn.disabled = false;
             btn.textContent = oldText;
-          }, 2200);
+          }, 1800);
         }
       });
 
@@ -366,19 +508,41 @@ ipcMain.handle('execute-quest-code', async (event) => {
   }
 });
 
-ipcMain.handle('execute-void-badge', async (event) => {
+ipcMain.handle('start-spoofer', async (event) => {
   const frameUrl = event.senderFrame?.url || '';
   if (!isAllowedDiscordUrl(frameUrl)) {
-    return { success: false, error: 'Invalid origin' };
+    return { ok: false, error: 'Invalid origin' };
+  }
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return startSpooferProcess(win);
+});
+
+ipcMain.handle('send-spoofer-option', async (event, option) => {
+  const frameUrl = event.senderFrame?.url || '';
+  if (!isAllowedDiscordUrl(frameUrl)) {
+    return { ok: false, error: 'Invalid origin' };
+  }
+  const choice = String(option ?? '').trim();
+  if (!['1', '2', '3'].includes(choice)) {
+    return { ok: false, error: 'invalid-option' };
+  }
+  if (!spooferProcess || spooferProcess.stdin.destroyed) {
+    return { ok: false, error: 'not-running' };
   }
   try {
-    const voidCode = readLocalScript('void-badge.js');
-    if (!voidCode) return { success: false, error: 'void-badge.js not found' };
-    await event.senderFrame.executeJavaScript(voidCode, true);
-    return { success: true };
+    spooferProcess.stdin.write(`${choice}\n`);
+    return { ok: true, sent: choice };
   } catch (err) {
-    return { success: false, error: err.message || 'Failed to execute void-badge.js' };
+    return { ok: false, error: err.message || 'Failed to write option' };
   }
+});
+
+ipcMain.handle('stop-spoofer', async (event) => {
+  const frameUrl = event.senderFrame?.url || '';
+  if (!isAllowedDiscordUrl(frameUrl)) {
+    return { ok: false, error: 'Invalid origin' };
+  }
+  return stopSpooferProcess();
 });
 
 function setupAutoUpdater() {
@@ -472,6 +636,10 @@ app.whenReady().then(() => {
   if (app.isPackaged) {
     autoUpdater.checkForUpdatesAndNotify();
   }
+});
+
+app.on('before-quit', () => {
+  stopSpooferProcess();
 });
 
 app.on('window-all-closed', () => {

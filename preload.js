@@ -2,7 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('m3z3zBridge', {
   executeQuestCode: () => ipcRenderer.invoke('execute-quest-code'),
-  executeVoidBadge: () => ipcRenderer.invoke('execute-void-badge'),
+  startSpoofer: () => ipcRenderer.invoke('start-spoofer'),
+  sendSpooferOption: (option) => ipcRenderer.invoke('send-spoofer-option', option),
+  stopSpoofer: () => ipcRenderer.invoke('stop-spoofer'),
   setArabicLocale: (enabled) => ipcRenderer.invoke('set-arabic-locale', Boolean(enabled)),
   getArabicLocale: () => ipcRenderer.invoke('get-arabic-locale'),
   reportMissingTexts: (texts) => ipcRenderer.invoke('report-missing-texts', texts)
