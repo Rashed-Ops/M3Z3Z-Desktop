@@ -94,24 +94,29 @@ function sendSpooferLogToWindow(win, type, data) {
 }
 
 function launchSpooferExternalConsole(win) {
-  const exePath = getSpooferPath();
+  const exePath = path.resolve(getSpooferPath());
   if (!fs.existsSync(exePath)) {
     return { ok: false, error: 'spoofer.exe not found' };
   }
 
   try {
-    const cmdLine = `chcp 65001 >nul && set PYTHONIOENCODING=utf-8 && set PYTHONUTF8=1 && start "" "${exePath}"`;
-    const child = spawn('cmd.exe', ['/d', '/c', cmdLine], {
-      cwd: path.dirname(exePath),
-      detached: true,
-      windowsHide: false,
-      stdio: 'ignore',
-      env: {
-        ...process.env,
-        PYTHONIOENCODING: 'utf-8',
-        PYTHONUTF8: '1'
+    const exeDir = path.dirname(exePath);
+    const child = spawn(
+      'cmd.exe',
+      ['/d', '/k', `chcp 65001 >nul && set PYTHONIOENCODING=utf-8 && set PYTHONUTF8=1 && "${exePath}"`],
+      {
+        cwd: exeDir,
+        detached: true,
+        windowsHide: false,
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1'
+        }
       }
-    });
+    );
+
     child.unref();
     spooferConsoleLaunched = true;
     sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل الخاصة بالتطبيق.');
