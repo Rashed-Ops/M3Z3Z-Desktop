@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
 const { autoUpdater } = require('electron-updater');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
@@ -8,8 +8,11 @@ const QUEST_HOME_URL = 'https://canary.discord.com/quest-home';
 const CACHE_PATH = path.join(__dirname, 'ar-cache.json');
 let arabicLocaleEnabled = true;
 let spooferProcess = null;
+let spooferConsoleLaunched = false;
 let updateCheckInterval = null;
 let updateDownloadedReady = false;
+let manualUpdateCheck = false;
+let pendingUpdatePayload = null;
 let mainWindowRef = null;
 
 function loadCache() {
@@ -70,69 +73,81 @@ function getSpooferPath() {
     : path.join(__dirname, 'assets', 'spoofer.exe');
 }
 
+function sanitizeLogText(text) {
+  return String(text ?? '')
+    .replace(/7\s*store|seven\s*store/gi, 'M3Z3Z')
+    .trim();
+}
+
 function sendSpooferLogToWindow(win, type, data) {
   if (!win || win.isDestroyed()) return;
-  const text = String(data ?? '');
+  const cleaned = sanitizeLogText(data);
+  if (!cleaned) return;
   win.webContents.executeJavaScript(`
     (() => {
       const logEl = document.getElementById('m3z3z-spoofer-log');
       if (!logEl) return;
-      logEl.textContent += ${JSON.stringify(`[${type}] ${text.trim()}\n`)};
+      logEl.textContent += ${JSON.stringify(`[${type}] ${cleaned}\n`)};
       logEl.scrollTop = logEl.scrollHeight;
     })();
   `, true).catch(() => {});
 }
 
-function startSpooferProcess(win) {
-  if (spooferProcess && !spooferProcess.killed) {
-    return { ok: true, status: 'already-running' };
-  }
-
+function launchSpooferExternalConsole(win) {
   const exePath = getSpooferPath();
   if (!fs.existsSync(exePath)) {
     return { ok: false, error: 'spoofer.exe not found' };
   }
 
   try {
-    spooferProcess = spawn(exePath, [], {
+    const cmdLine = `chcp 65001 >nul && set PYTHONIOENCODING=utf-8 && set PYTHONUTF8=1 && start "M3Z3Z Runner" "${exePath}"`;
+    const child = spawn('cmd.exe', ['/d', '/c', cmdLine], {
       cwd: path.dirname(exePath),
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: true,
+      windowsHide: false,
+      stdio: 'ignore',
       env: {
         ...process.env,
         PYTHONIOENCODING: 'utf-8',
         PYTHONUTF8: '1'
       }
     });
-
-    spooferProcess.stdout.on('data', (chunk) => sendSpooferLogToWindow(win, 'stdout', chunk));
-    spooferProcess.stderr.on('data', (chunk) => sendSpooferLogToWindow(win, 'stderr', chunk));
-
-    spooferProcess.on('error', (err) => {
-      sendSpooferLogToWindow(win, 'error', err.message);
-      spooferProcess = null;
-    });
-
-    spooferProcess.on('close', (code) => {
-      sendSpooferLogToWindow(win, 'close', `Exited with code ${code ?? 0}`);
-      spooferProcess = null;
-    });
-
-    return { ok: true, status: 'started' };
+    child.unref();
+    spooferConsoleLaunched = true;
+    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل الخاصة بالتطبيق.');
+    return { ok: true, status: 'console-opened' };
   } catch (err) {
-    return { ok: false, error: err.message || 'Failed to start spoofer.exe' };
+    return { ok: false, error: err.message || 'Failed to launch console' };
   }
 }
 
-function stopSpooferProcess() {
-  if (!spooferProcess) return { ok: true, status: 'already-stopped' };
-  try {
-    if (!spooferProcess.killed) spooferProcess.kill();
-    spooferProcess = null;
-    return { ok: true, status: 'stopped' };
-  } catch (err) {
-    return { ok: false, error: err.message || 'Failed to stop spoofer.exe' };
+function startSpooferProcess(win) {
+  const exePath = getSpooferPath();
+  if (!fs.existsSync(exePath)) {
+    return { ok: false, error: 'spoofer.exe not found' };
   }
+  return launchSpooferExternalConsole(win);
+}
+
+function terminateSpooferExe() {
+  return new Promise((resolve) => {
+    execFile('taskkill', ['/F', '/IM', 'spoofer.exe', '/T'], { windowsHide: true }, () => {
+      spooferProcess = null;
+      spooferConsoleLaunched = false;
+      resolve({ ok: true, status: 'stopped' });
+    });
+  });
+}
+
+function stopSpooferProcess() {
+  if (spooferProcess) {
+    try {
+      if (!spooferProcess.killed) spooferProcess.kill();
+    } catch (_) {}
+    spooferProcess = null;
+  }
+  spooferConsoleLaunched = false;
+  return { ok: true, status: 'stopped' };
 }
 
 async function translateBatchFree(texts) {
@@ -332,16 +347,16 @@ async function injectVoidButton(win) {
         ].join(';');
 
         modal.innerHTML = \`
-          <div style="width:360px;background:#18191c;color:#f2f3f5;border:1px solid #2b2d31;border-radius:12px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,0.5);">
+          <div style="width:380px;background:#18191c;color:#f2f3f5;border:1px solid #2b2d31;border-radius:12px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,0.5);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
               <strong style="font-size:15px;">طور شاراتك</strong>
               <button id="m3z3z-spoofer-close" style="background:none;border:none;color:#b5bac1;font-size:18px;cursor:pointer;">✕</button>
             </div>
             <div id="m3z3z-spoofer-status" style="font-size:12px;color:#949ba4;margin-bottom:12px;">الحالة: جاهز</div>
             <div style="display:flex;flex-direction:column;gap:8px;">
-              <button data-opt="1" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#5865f2;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[1] Launch Games</button>
-              <button data-opt="2" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#2b2d31;color:#f2f3f5;font-weight:700;cursor:pointer;text-align:right;">[2] Terminate Active Games</button>
-              <button data-opt="3" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#da373c;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[3] Exit</button>
+              <button data-opt="1" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#5865f2;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[1] تشغيل الألعاب</button>
+              <button data-opt="2" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#2b2d31;color:#f2f3f5;font-weight:700;cursor:pointer;text-align:right;">[2] إيقاف الألعاب النشطة</button>
+              <button data-opt="3" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#da373c;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[3] خروج</button>
             </div>
             <pre id="m3z3z-spoofer-log" style="margin-top:12px;background:#111214;color:#dbdee1;padding:10px;border-radius:8px;font-size:11px;max-height:140px;overflow:auto;direction:ltr;text-align:left;white-space:pre-wrap;"></pre>
           </div>
@@ -361,15 +376,15 @@ async function injectVoidButton(win) {
             try {
               const res = await window.m3z3zBridge?.sendSpooferOption?.(opt);
               if (res?.ok) {
-                statusEl.textContent = 'الحالة: تم إرسال الخيار [' + opt + ']';
-                logEl.textContent += '> sent [' + opt + ']\\n';
+                statusEl.textContent = 'الحالة: تم تنفيذ الخيار [' + opt + ']';
+                logEl.textContent += '> action [' + opt + '] -> ' + (res.status || 'ok') + '\\n';
                 if (opt === '3') {
                   setTimeout(() => { modal.style.display = 'none'; }, 350);
                 }
               } else {
-                statusEl.textContent = 'الحالة: فشل الإرسال (' + (res?.error || 'error') + ')';
+                statusEl.textContent = 'الحالة: فشل التنفيذ (' + (res?.error || 'error') + ')';
               }
-            } catch (err) {
+            } catch (_) {
               statusEl.textContent = 'الحالة: حدث خطأ';
             }
           });
@@ -403,14 +418,14 @@ async function injectVoidButton(win) {
 
         btn.disabled = true;
         const oldText = btn.textContent;
-        btn.textContent = 'جاري التشغيل...';
+        btn.textContent = 'جاري الفتح...';
 
         try {
           const res = await window.m3z3zBridge?.startSpoofer?.();
           if (statusEl) {
             statusEl.textContent = res?.ok
-              ? 'الحالة: قيد التشغيل (' + (res.status || 'ok') + ')'
-              : 'الحالة: فشل التشغيل (' + (res?.error || 'error') + ')';
+              ? 'الحالة: النافذة مفتوحة — اختر [1] أو [2] أو [3]'
+              : 'الحالة: فشل الفتح (' + (res?.error || 'error') + ')';
           }
           btn.textContent = res?.ok ? 'جاهز!' : 'فشل التنفيذ';
         } catch (_) {
@@ -420,7 +435,7 @@ async function injectVoidButton(win) {
           setTimeout(() => {
             btn.disabled = false;
             btn.textContent = oldText;
-          }, 1800);
+          }, 1500);
         }
       });
 
@@ -548,6 +563,31 @@ function buildAppMenu(win) {
             await showArabicToast(win, arabicLocaleEnabled);
             buildAppMenu(win);
           }
+        },
+        { type: 'separator' },
+        {
+          label: 'التحقق من التحديثات',
+          click: async () => {
+            if (!app.isPackaged) {
+              dialog.showMessageBox(win, {
+                type: 'info',
+                title: 'التحديثات',
+                message: 'التحقق من التحديثات يعمل فقط في النسخة المثبّتة.'
+              });
+              return;
+            }
+            manualUpdateCheck = true;
+            try {
+              await autoUpdater.checkForUpdates();
+            } catch (_) {
+              manualUpdateCheck = false;
+              dialog.showMessageBox(win, {
+                type: 'error',
+                title: 'التحديثات',
+                message: 'تعذر التحقق من التحديثات حالياً.'
+              });
+            }
+          }
         }
       ]
     },
@@ -613,15 +653,22 @@ ipcMain.handle('send-spoofer-option', async (event, option) => {
   if (!['1', '2', '3'].includes(choice)) {
     return { ok: false, error: 'invalid-option' };
   }
-  if (!spooferProcess || spooferProcess.stdin.destroyed) {
-    return { ok: false, error: 'not-running' };
+  const win = BrowserWindow.fromWebContents(event.sender);
+
+  if (choice === '1') {
+    const opened = launchSpooferExternalConsole(win);
+    return { ok: opened.ok, status: 'console-launched', error: opened.error };
   }
-  try {
-    spooferProcess.stdin.write(`${choice}\n`);
-    return { ok: true, sent: choice };
-  } catch (err) {
-    return { ok: false, error: err.message || 'Failed to write option' };
+  if (choice === '2') {
+    const stopped = await terminateSpooferExe();
+    sendSpooferLogToWindow(win, 'info', 'تم إيقاف العمليات النشطة.');
+    return { ok: true, status: stopped.status };
   }
+  if (choice === '3') {
+    await terminateSpooferExe();
+    return { ok: true, status: 'closed' };
+  }
+  return { ok: false, error: 'invalid-option' };
 });
 
 ipcMain.handle('stop-spoofer', async (event) => {
@@ -629,7 +676,7 @@ ipcMain.handle('stop-spoofer', async (event) => {
   if (!isAllowedDiscordUrl(frameUrl)) {
     return { ok: false, error: 'Invalid origin' };
   }
-  return stopSpooferProcess();
+  return terminateSpooferExe();
 });
 
 ipcMain.handle('accept-update', async () => {
@@ -653,17 +700,40 @@ function setupAutoUpdater(win) {
   autoUpdater.autoInstallOnAppQuit = false;
 
   autoUpdater.on('update-available', (info) => {
+    manualUpdateCheck = false;
     updateDownloadedReady = false;
-    injectUpdateBar(win, { state: 'available', version: info?.version || '' });
+    pendingUpdatePayload = { state: 'available', version: info?.version || '' };
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('m3z3z-update-available', pendingUpdatePayload);
+      injectUpdateBar(win, pendingUpdatePayload).catch(() => {});
+    }
+  });
+
+  autoUpdater.on('update-not-available', () => {
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
+      dialog.showMessageBox(win, {
+        type: 'info',
+        title: 'التحديثات',
+        message: 'أنت على آخر إصدار.'
+      });
+    }
   });
 
   autoUpdater.on('download-progress', (progress) => {
-    injectUpdateBar(win, { state: 'progress', percent: progress?.percent || 0 });
+    pendingUpdatePayload = { state: 'progress', percent: progress?.percent || 0 };
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('m3z3z-update-progress', pendingUpdatePayload);
+      injectUpdateBar(win, pendingUpdatePayload).catch(() => {});
+    }
   });
 
   autoUpdater.on('update-downloaded', () => {
     updateDownloadedReady = true;
-    injectUpdateBar(win, { state: 'downloaded' });
+    pendingUpdatePayload = { state: 'downloaded' };
+    if (win && !win.isDestroyed()) {
+      injectUpdateBar(win, pendingUpdatePayload).catch(() => {});
+    }
     setTimeout(() => {
       stopSpooferProcess();
       autoUpdater.quitAndInstall(false, true);
@@ -671,11 +741,27 @@ function setupAutoUpdater(win) {
   });
 
   autoUpdater.on('error', (err) => {
-    injectUpdateBar(win, { state: 'error', message: err?.message || 'Unknown error' });
+    const wasManual = manualUpdateCheck;
+    manualUpdateCheck = false;
+    const errPayload = { state: 'error', message: err?.message || 'Unknown error' };
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('m3z3z-update-error', errPayload);
+      injectUpdateBar(win, errPayload).catch(() => {});
+    }
+    if (wasManual && win && !win.isDestroyed()) {
+      dialog.showMessageBox(win, {
+        type: 'error',
+        title: 'التحديثات',
+        message: `تعذر التحقق من التحديثات: ${err?.message || 'خطأ غير معروف'}`
+      });
+    }
   });
 
   if (app.isPackaged) {
-    autoUpdater.checkForUpdates().catch(() => {});
+    setTimeout(() => {
+      autoUpdater.checkForUpdates().catch(() => {});
+    }, 3000);
+
     if (updateCheckInterval) clearInterval(updateCheckInterval);
     updateCheckInterval = setInterval(() => {
       autoUpdater.checkForUpdates().catch(() => {});
@@ -702,6 +788,9 @@ function createWindow() {
 
   win.webContents.on('did-navigate-in-page', () => {
     injectVoidButton(win).catch(() => {});
+    if (pendingUpdatePayload) {
+      injectUpdateBar(win, pendingUpdatePayload).catch(() => {});
+    }
     if (!arabicLocaleEnabled) return;
     const currentUrl = win.webContents.getURL();
     if (!isAllowedDiscordUrl(currentUrl)) return;
@@ -743,6 +832,10 @@ function createWindow() {
     if (uaCode) await win.webContents.executeJavaScript(uaCode, true).catch(() => {});
     if (homeCode) await win.webContents.executeJavaScript(homeCode, true).catch(() => {});
     await injectVoidButton(win);
+
+    if (pendingUpdatePayload) {
+      await injectUpdateBar(win, pendingUpdatePayload).catch(() => {});
+    }
 
     if (arabicLocaleEnabled) {
       setTimeout(() => applyArabicStateToWindow(win, true).catch(() => {}), 600);
