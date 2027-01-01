@@ -100,7 +100,7 @@ function launchSpooferExternalConsole(win) {
   }
 
   try {
-    const cmdLine = `chcp 65001 >nul && set PYTHONIOENCODING=utf-8 && set PYTHONUTF8=1 && start "M3Z3Z Runner" "${exePath}"`;
+    const cmdLine = `chcp 65001 >nul && set PYTHONIOENCODING=utf-8 && set PYTHONUTF8=1 && start "" "${exePath}"`;
     const child = spawn('cmd.exe', ['/d', '/c', cmdLine], {
       cwd: path.dirname(exePath),
       detached: true,
