@@ -1,6 +1,7 @@
 {
   "name": "m3z3z-desktop",
   "version": "1.2.1",
+  "author": "M3Z3Z",
   "description": "M3Z3Z Desktop with M3Z3Z_badges and Quests integration",
   "main": "main.js",
   "scripts": {
@@ -8,11 +9,11 @@
     "dist": "electron-builder --win --x64"
   },
   "dependencies": {
-    "electron": "^33.0.0",
     "electron-updater": "^6.0.0"
   },
   "devDependencies": {
-    "electron-builder": "^25.0.0"
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
   },
   "build": {
     "appId": "com.m3z3z.desktop",
