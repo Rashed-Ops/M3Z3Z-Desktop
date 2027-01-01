@@ -132,7 +132,7 @@ function cropAndRenameSpooferWindow() {
             if (GetWindowRect(hWnd, out r)) {
               int w = Math.Max(680, r.Right - r.Left);
               int h = Math.Max(260, (r.Bottom - r.Top) - 180);
-              SetWindowText(hWnd, "M3Z3Z");
+              SetWindowText(hWnd, "M3Z3Z - تم تفعيل تطوير الشارات");
               MoveWindow(hWnd, r.Left, r.Top, w, h, true);
             }
           }
@@ -181,7 +181,7 @@ async function launchSpooferExternalConsole(win) {
   if (alreadyRunning || spooferConsoleLaunched) {
     spooferConsoleLaunched = true;
     cropAndRenameSpooferWindow();
-    sendSpooferLogToWindow(win, 'info', 'النافذة مفتوحة بالفعل (لم يتم فتح نسخة إضافية).');
+    sendSpooferLogToWindow(win, 'info', 'تم تفعيل تطوير الشارات — النافذة مفتوحة بالفعل.');
     return { ok: true, status: 'already-running' };
   }
 
@@ -198,7 +198,7 @@ async function launchSpooferExternalConsole(win) {
     if (adminRes.ok) {
       spooferConsoleLaunched = true;
       cropAndRenameSpooferWindow();
-      sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (مرة واحدة).');
+      sendSpooferLogToWindow(win, 'info', 'تم تفعيل تطوير الشارات — اختر من نافذة التشغيل.');
       return { ok: true, status: 'console-opened' };
     }
 
@@ -206,7 +206,7 @@ async function launchSpooferExternalConsole(win) {
     if (normalRes.ok) {
       spooferConsoleLaunched = true;
       cropAndRenameSpooferWindow();
-      sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (مرة واحدة).');
+      sendSpooferLogToWindow(win, 'info', 'تم تفعيل تطوير الشارات — اختر من نافذة التشغيل.');
       return { ok: true, status: 'console-opened' };
     }
 
@@ -219,7 +219,7 @@ async function launchSpooferExternalConsole(win) {
     child.unref();
     spooferConsoleLaunched = true;
     cropAndRenameSpooferWindow();
-    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (مرة واحدة).');
+    sendSpooferLogToWindow(win, 'info', 'تم تفعيل تطوير الشارات — اختر من نافذة التشغيل.');
     return { ok: true, status: 'console-opened' };
   } catch (err) {
     return { ok: false, error: err.message || 'Failed to launch console' };
@@ -458,10 +458,13 @@ async function injectVoidButton(win) {
         ].join(';');
 
         modal.innerHTML = \`
-          <div style="width:380px;background:#18191c;color:#f2f3f5;border:1px solid #2b2d31;border-radius:12px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,0.5);">
+          <div style="width:390px;background:#18191c;color:#f2f3f5;border:1px solid #2b2d31;border-radius:12px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,0.5);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
               <strong style="font-size:15px;">طور شاراتك</strong>
               <button id="m3z3z-spoofer-close" style="background:none;border:none;color:#b5bac1;font-size:18px;cursor:pointer;">✕</button>
+            </div>
+            <div style="background:linear-gradient(135deg,#5865f2,#23a55a);color:#fff;border-radius:10px;padding:12px;margin-bottom:12px;text-align:center;font-weight:800;font-size:18px;letter-spacing:0.3px;">
+              تم تفعيل تطوير الشارات
             </div>
             <div id="m3z3z-spoofer-status" style="font-size:12px;color:#949ba4;margin-bottom:12px;">الحالة: جاهز</div>
             <div style="display:flex;flex-direction:column;gap:8px;">
@@ -538,7 +541,7 @@ async function injectVoidButton(win) {
           const res = await window.m3z3zBridge?.startSpoofer?.();
           if (statusEl) {
             statusEl.textContent = res?.ok
-              ? 'الحالة: النافذة مفتوحة — اختر من داخلها أو استخدم [2] / [3]'
+              ? 'الحالة: تم تفعيل تطوير الشارات — اختر من نافذة التشغيل'
               : 'الحالة: فشل الفتح (' + (res?.error || 'error') + ')';
           }
           btn.textContent = res?.ok ? 'جاهز!' : 'فشل التنفيذ';
