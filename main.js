@@ -75,7 +75,7 @@ function getSpooferPath() {
 
 function sanitizeLogText(text) {
   return String(text ?? '')
-    .replace(/7\s*store|seven\s*store/gi, 'M3Z3Z')
+    .replace(/7\s*store|seven\s*store|e7\s*store/gi, 'M3Z3Z')
     .trim();
 }
 
@@ -93,40 +93,66 @@ function sendSpooferLogToWindow(win, type, data) {
   `, true).catch(() => {});
 }
 
-function launchSpooferExternalConsole(win) {
+function runPowerShellSpoofer(exePath, exeDir, asAdmin) {
+  return new Promise((resolve) => {
+    const escapedExe = exePath.replace(/'/g, "''");
+    const escapedDir = exeDir.replace(/'/g, "''");
+    const verbPart = asAdmin ? ' -Verb RunAs' : '';
+    const psCmd = `Start-Process -FilePath '${escapedExe}' -WorkingDirectory '${escapedDir}'${verbPart}`;
+
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
+      { windowsHide: true },
+      (err) => {
+        if (err) return resolve({ ok: false, error: err.message || 'Launch failed' });
+        resolve({ ok: true });
+      }
+    );
+  });
+}
+
+async function launchSpooferExternalConsole(win) {
   const exePath = path.resolve(getSpooferPath());
   if (!fs.existsSync(exePath)) {
     return { ok: false, error: 'spoofer.exe not found' };
   }
 
-  try {
-    const exeDir = path.dirname(exePath);
-    const child = spawn(
-      'cmd.exe',
-      ['/d', '/k', `chcp 65001 >nul && set PYTHONIOENCODING=utf-8 && set PYTHONUTF8=1 && "${exePath}"`],
-      {
-        cwd: exeDir,
-        detached: true,
-        windowsHide: false,
-        stdio: 'ignore',
-        env: {
-          ...process.env,
-          PYTHONIOENCODING: 'utf-8',
-          PYTHONUTF8: '1'
-        }
-      }
-    );
+  const exeDir = path.dirname(exePath);
 
+  // محاولة التشغيل بصلاحيات (نفس نافذة Yes/UAC عند الدبل كليك)
+  const adminRes = await runPowerShellSpoofer(exePath, exeDir, true);
+  if (adminRes.ok) {
+    spooferConsoleLaunched = true;
+    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (CMD).');
+    return { ok: true, status: 'console-opened' };
+  }
+
+  // fallback تشغيل عادي إذا تم رفض UAC أو لم يكن مطلوباً
+  const normalRes = await runPowerShellSpoofer(exePath, exeDir, false);
+  if (normalRes.ok) {
+    spooferConsoleLaunched = true;
+    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (CMD).');
+    return { ok: true, status: 'console-opened' };
+  }
+
+  try {
+    const child = spawn(exePath, [], {
+      cwd: exeDir,
+      detached: true,
+      windowsHide: false,
+      stdio: 'ignore'
+    });
     child.unref();
     spooferConsoleLaunched = true;
-    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل الخاصة بالتطبيق.');
+    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (CMD).');
     return { ok: true, status: 'console-opened' };
   } catch (err) {
     return { ok: false, error: err.message || 'Failed to launch console' };
   }
 }
 
-function startSpooferProcess(win) {
+async function startSpooferProcess(win) {
   const exePath = getSpooferPath();
   if (!fs.existsSync(exePath)) {
     return { ok: false, error: 'spoofer.exe not found' };
@@ -359,7 +385,7 @@ async function injectVoidButton(win) {
             </div>
             <div id="m3z3z-spoofer-status" style="font-size:12px;color:#949ba4;margin-bottom:12px;">الحالة: جاهز</div>
             <div style="display:flex;flex-direction:column;gap:8px;">
-              <button data-opt="1" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#5865f2;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[1] تشغيل الألعاب</button>
+              <button data-opt="1" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#5865f2;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[1] فتح / تشغيل الأداة (CMD)</button>
               <button data-opt="2" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#2b2d31;color:#f2f3f5;font-weight:700;cursor:pointer;text-align:right;">[2] إيقاف الألعاب النشطة</button>
               <button data-opt="3" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#da373c;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[3] خروج</button>
             </div>
@@ -429,7 +455,7 @@ async function injectVoidButton(win) {
           const res = await window.m3z3zBridge?.startSpoofer?.();
           if (statusEl) {
             statusEl.textContent = res?.ok
-              ? 'الحالة: النافذة مفتوحة — اختر [1] أو [2] أو [3]'
+              ? 'الحالة: تم فتح نافذة CMD — اختر من داخلها أو استخدم [2] / [3]'
               : 'الحالة: فشل الفتح (' + (res?.error || 'error') + ')';
           }
           btn.textContent = res?.ok ? 'جاهز!' : 'فشل التنفيذ';
@@ -661,7 +687,7 @@ ipcMain.handle('send-spoofer-option', async (event, option) => {
   const win = BrowserWindow.fromWebContents(event.sender);
 
   if (choice === '1') {
-    const opened = launchSpooferExternalConsole(win);
+    const opened = await launchSpooferExternalConsole(win);
     return { ok: opened.ok, status: 'console-launched', error: opened.error };
   }
   if (choice === '2') {
