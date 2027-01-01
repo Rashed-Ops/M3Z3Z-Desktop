@@ -9,6 +9,7 @@ const CACHE_PATH = path.join(__dirname, 'ar-cache.json');
 let arabicLocaleEnabled = true;
 let spooferProcess = null;
 let spooferConsoleLaunched = false;
+let spooferLaunchInProgress = false;
 let updateCheckInterval = null;
 let updateDownloadedReady = false;
 let manualUpdateCheck = false;
@@ -93,6 +94,65 @@ function sendSpooferLogToWindow(win, type, data) {
   `, true).catch(() => {});
 }
 
+function isSpooferAlreadyRunning() {
+  return new Promise((resolve) => {
+    execFile('tasklist', ['/FI', 'IMAGENAME eq spoofer.exe', '/NH'], { windowsHide: true }, (_err, stdout) => {
+      const out = String(stdout || '').toLowerCase();
+      resolve(out.includes('spoofer.exe'));
+    });
+  });
+}
+
+function cropAndRenameSpooferWindow() {
+  const psScript = `
+    $code = @'
+    using System;
+    using System.Runtime.InteropServices;
+    using System.Text;
+    public class WinCrop {
+      public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+      [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+      [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+      [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+      [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+      [DllImport("user32.dll", CharSet=CharSet.Auto)] public static extern bool SetWindowText(IntPtr hWnd, string lpString);
+      [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+      [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+      public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+      public static void Apply(uint targetPid) {
+        EnumWindows((hWnd, lParam) => {
+          if (!IsWindowVisible(hWnd)) return true;
+          uint pid;
+          GetWindowThreadProcessId(hWnd, out pid);
+          StringBuilder sb = new StringBuilder(256);
+          GetWindowText(hWnd, sb, 256);
+          string title = sb.ToString();
+          if (pid == targetPid || title.IndexOf("E7", StringComparison.OrdinalIgnoreCase) >= 0 || title.IndexOf("EZPTZ", StringComparison.OrdinalIgnoreCase) >= 0 || title.IndexOf("Spoofer", StringComparison.OrdinalIgnoreCase) >= 0) {
+            RECT r;
+            if (GetWindowRect(hWnd, out r)) {
+              int w = Math.Max(680, r.Right - r.Left);
+              int h = Math.Max(260, (r.Bottom - r.Top) - 180);
+              SetWindowText(hWnd, "M3Z3Z");
+              MoveWindow(hWnd, r.Left, r.Top, w, h, true);
+            }
+          }
+          return true;
+        }, IntPtr.Zero);
+      }
+    }
+'@;
+    Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue;
+    $procs = Get-Process -Name "spoofer" -ErrorAction SilentlyContinue;
+    foreach ($p in $procs) { [WinCrop]::Apply([uint32]$p.Id); }
+  `;
+
+  for (const delay of [900, 2200]) {
+    setTimeout(() => {
+      execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript], { windowsHide: true }, () => {});
+    }, delay);
+  }
+}
+
 function runPowerShellSpoofer(exePath, exeDir, asAdmin) {
   return new Promise((resolve) => {
     const escapedExe = exePath.replace(/'/g, "''");
@@ -113,30 +173,43 @@ function runPowerShellSpoofer(exePath, exeDir, asAdmin) {
 }
 
 async function launchSpooferExternalConsole(win) {
+  if (spooferLaunchInProgress) {
+    return { ok: true, status: 'already-opening' };
+  }
+
+  const alreadyRunning = await isSpooferAlreadyRunning();
+  if (alreadyRunning || spooferConsoleLaunched) {
+    spooferConsoleLaunched = true;
+    cropAndRenameSpooferWindow();
+    sendSpooferLogToWindow(win, 'info', 'النافذة مفتوحة بالفعل (لم يتم فتح نسخة إضافية).');
+    return { ok: true, status: 'already-running' };
+  }
+
   const exePath = path.resolve(getSpooferPath());
   if (!fs.existsSync(exePath)) {
     return { ok: false, error: 'spoofer.exe not found' };
   }
 
+  spooferLaunchInProgress = true;
   const exeDir = path.dirname(exePath);
 
-  // محاولة التشغيل بصلاحيات (نفس نافذة Yes/UAC عند الدبل كليك)
-  const adminRes = await runPowerShellSpoofer(exePath, exeDir, true);
-  if (adminRes.ok) {
-    spooferConsoleLaunched = true;
-    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (CMD).');
-    return { ok: true, status: 'console-opened' };
-  }
-
-  // fallback تشغيل عادي إذا تم رفض UAC أو لم يكن مطلوباً
-  const normalRes = await runPowerShellSpoofer(exePath, exeDir, false);
-  if (normalRes.ok) {
-    spooferConsoleLaunched = true;
-    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (CMD).');
-    return { ok: true, status: 'console-opened' };
-  }
-
   try {
+    const adminRes = await runPowerShellSpoofer(exePath, exeDir, true);
+    if (adminRes.ok) {
+      spooferConsoleLaunched = true;
+      cropAndRenameSpooferWindow();
+      sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (مرة واحدة).');
+      return { ok: true, status: 'console-opened' };
+    }
+
+    const normalRes = await runPowerShellSpoofer(exePath, exeDir, false);
+    if (normalRes.ok) {
+      spooferConsoleLaunched = true;
+      cropAndRenameSpooferWindow();
+      sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (مرة واحدة).');
+      return { ok: true, status: 'console-opened' };
+    }
+
     const child = spawn(exePath, [], {
       cwd: exeDir,
       detached: true,
@@ -145,10 +218,15 @@ async function launchSpooferExternalConsole(win) {
     });
     child.unref();
     spooferConsoleLaunched = true;
-    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (CMD).');
+    cropAndRenameSpooferWindow();
+    sendSpooferLogToWindow(win, 'info', 'تم فتح نافذة التشغيل (مرة واحدة).');
     return { ok: true, status: 'console-opened' };
   } catch (err) {
     return { ok: false, error: err.message || 'Failed to launch console' };
+  } finally {
+    setTimeout(() => {
+      spooferLaunchInProgress = false;
+    }, 2500);
   }
 }
 
@@ -165,6 +243,7 @@ function terminateSpooferExe() {
     execFile('taskkill', ['/F', '/IM', 'spoofer.exe', '/T'], { windowsHide: true }, () => {
       spooferProcess = null;
       spooferConsoleLaunched = false;
+      spooferLaunchInProgress = false;
       resolve({ ok: true, status: 'stopped' });
     });
   });
@@ -178,6 +257,7 @@ function stopSpooferProcess() {
     spooferProcess = null;
   }
   spooferConsoleLaunched = false;
+  spooferLaunchInProgress = false;
   return { ok: true, status: 'stopped' };
 }
 
@@ -385,9 +465,9 @@ async function injectVoidButton(win) {
             </div>
             <div id="m3z3z-spoofer-status" style="font-size:12px;color:#949ba4;margin-bottom:12px;">الحالة: جاهز</div>
             <div style="display:flex;flex-direction:column;gap:8px;">
-              <button data-opt="1" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#5865f2;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[1] فتح / تشغيل الأداة (CMD)</button>
+              <button data-opt="1" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#5865f2;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[1] فتح / تشغيل الأداة (مرة واحدة)</button>
               <button data-opt="2" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#2b2d31;color:#f2f3f5;font-weight:700;cursor:pointer;text-align:right;">[2] إيقاف الألعاب النشطة</button>
-              <button data-opt="3" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#da373c;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[3] خروج</button>
+              <button data-opt="3" class="m3z3z-spoofer-opt" style="padding:10px;border:none;border-radius:8px;background:#da373c;color:#fff;font-weight:700;cursor:pointer;text-align:right;">[3] خروج كامل</button>
             </div>
             <pre id="m3z3z-spoofer-log" style="margin-top:12px;background:#111214;color:#dbdee1;padding:10px;border-radius:8px;font-size:11px;max-height:140px;overflow:auto;direction:ltr;text-align:left;white-space:pre-wrap;"></pre>
           </div>
@@ -443,6 +523,9 @@ async function injectVoidButton(win) {
       ].join(';');
 
       btn.addEventListener('click', async () => {
+        if (btn.dataset.busy === '1') return;
+        btn.dataset.busy = '1';
+
         const modal = document.getElementById('m3z3z-spoofer-modal');
         const statusEl = modal?.querySelector('#m3z3z-spoofer-status');
         if (modal) modal.style.display = 'flex';
@@ -455,7 +538,7 @@ async function injectVoidButton(win) {
           const res = await window.m3z3zBridge?.startSpoofer?.();
           if (statusEl) {
             statusEl.textContent = res?.ok
-              ? 'الحالة: تم فتح نافذة CMD — اختر من داخلها أو استخدم [2] / [3]'
+              ? 'الحالة: النافذة مفتوحة — اختر من داخلها أو استخدم [2] / [3]'
               : 'الحالة: فشل الفتح (' + (res?.error || 'error') + ')';
           }
           btn.textContent = res?.ok ? 'جاهز!' : 'فشل التنفيذ';
@@ -465,8 +548,9 @@ async function injectVoidButton(win) {
         } finally {
           setTimeout(() => {
             btn.disabled = false;
+            btn.dataset.busy = '0';
             btn.textContent = oldText;
-          }, 1500);
+          }, 2000);
         }
       });
 
@@ -688,7 +772,7 @@ ipcMain.handle('send-spoofer-option', async (event, option) => {
 
   if (choice === '1') {
     const opened = await launchSpooferExternalConsole(win);
-    return { ok: opened.ok, status: 'console-launched', error: opened.error };
+    return { ok: opened.ok, status: opened.status || 'console-launched', error: opened.error };
   }
   if (choice === '2') {
     const stopped = await terminateSpooferExe();
